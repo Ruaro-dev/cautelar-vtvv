@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fotos da cautelar</title>
+<script>if (location.hostname.endsWith('.github.io')) location.replace('https://claude.ai/artifact/HatW6dS9xySp8jMLZECacM');</script>
 <meta name="claude:search" content="Organizador de fotos de vistoria cautelar de veículos. A pessoa envia as fotos ou o ZIP do WhatsApp, o Claude identifica cada parte do carro, e a página numera de 1 a 35 e baixa um ZIP renomeado. Grade de fotos numeradas com faixa azul no estilo da placa Mercosul.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <style>
@@ -27,8 +28,6 @@ a{color:var(--link)}
 button,select,input[type=text]{font:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 14px}
 button{cursor:pointer;font-weight:600}
 button:disabled{opacity:.5;cursor:default}
-.go{display:inline-block;background:var(--blue);color:#fff;font-weight:600;padding:12px 20px;border-radius:8px;text-decoration:none}
-.go:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 button.main{background:var(--blue);border-color:var(--blue);color:#fff}
 :is(button,select,input):focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding-block:20px}
@@ -66,10 +65,6 @@ dialog select{display:block;max-width:100%}
   </label>
 </div></header>
 <main class="w">
-  <div class="bar" id="aibox" hidden>
-    <a class="go" href="https://claude.ai/artifact/HatW6dS9xySp8jMLZECacM">Abrir com IA no Claude</a>
-    <p class="hint">A identificação automática funciona no Claude, com a sua conta e sem chave. Nesta página, você numera as fotos à mão e baixa o ZIP.</p>
-  </div>
   <div aria-live="polite"><p id="status">Nenhuma foto enviada ainda.</p></div>
   <progress id="prog" hidden></progress>
   <div class="bar" id="tools" hidden>
@@ -138,16 +133,6 @@ let photos = [], running = false, ctl = null, gen = 0, sample, downloads, curren
 const useCap = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
 const capSample = useCap('sample').then(v => sample = v);
 const capSave = useCap('downloads').then(v => downloads = v);
-
-/* ---------- fora do claude.ai (GitHub Pages): sem IA, com download comum ---------- */
-const outside = !window.claude?.use;
-try { localStorage.removeItem('cautelar-chave'); } catch {}   // chave salva por uma versão antiga
-const saveFile = {async save({filename, data}) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(data); a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-}};
-if (outside) capSave.then(() => downloads = saveFile);
 
 const say = t => { $('status').textContent = t; };
 const base = n => n.replace(/\.[^.]+$/, '');
@@ -237,7 +222,7 @@ async function run() {
     await capSample;
     const lim = sample ? await sample.limits().catch(() => null) : null;
     if (mine !== gen) return;
-    if (!lim?.images) fatal = sample ? ERR.images_unavailable : outside ? 'Toque em cada foto para dar o número.' : 'Conecte sua conta do Claude para usar a IA. Dá para numerar as fotos à mão.';
+    if (!lim?.images) fatal = sample ? ERR.images_unavailable : 'Conecte sua conta do Claude para usar a IA. Dá para numerar as fotos à mão.';
     const size = Math.min(6, lim?.images?.maxCount || 1);
     const worker = async () => {
       while (!fatal && !signal.aborted && mine === gen) {
@@ -338,7 +323,7 @@ function render() {
   $('tools').hidden = !photos.length;
   $('prog').hidden = $('stop').hidden = !running;
   $('save').disabled = running;
-  $('retry').hidden = outside || running || !photos.some(p => p.state === 'erro' && !p.unread && !p.slot);
+  $('retry').hidden = running || !photos.some(p => p.state === 'erro' && !p.unread && !p.slot);
 }
 function openPhoto(p) {
   current = p;
@@ -396,7 +381,6 @@ $('clear').onclick = () => {
   render(); say('Nenhuma foto enviada ainda.');
 };
 $('dsel').onchange = () => { move(current, Number($('dsel').value)); if (!running) assign(); render(); $('dlg').close(); };
-$('aibox').hidden = !outside;
 $('dclose').onclick = () => $('dlg').close();
 render();
 }
