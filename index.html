@@ -23,14 +23,15 @@ header p{margin:0 0 20px;max-width:62ch}
 #drop.over,#drop:hover{background:#ffffff1f}
 #drop:focus-within{outline:3px solid var(--warn);outline-offset:3px}
 #files{position:absolute;opacity:0;width:1px;height:1px}
-button,select,input[type=text]{font:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 14px}
+a{color:var(--link)}
+button,select,input:is([type=text],[type=password]){font:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 14px}
 button{cursor:pointer;font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 button.main{background:var(--blue);border-color:var(--blue);color:#fff}
 :is(button,select,input):focus-visible{outline:3px solid var(--warn);outline-offset:2px}
 .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding-block:20px}
 .bar label{font-size:14px;color:var(--soft)}
-.bar input[type=text]{display:block;width:260px;max-width:100%;color:var(--ink)}
+.bar input:is([type=text],[type=password]){display:block;width:260px;max-width:100%;color:var(--ink)}
 .bar .check{display:flex;gap:8px;align-items:center;min-height:44px;font-size:16px;color:var(--ink)}
 .check input{width:20px;height:20px}
 #status{margin:20px 0 0;font-weight:500}
@@ -63,6 +64,12 @@ dialog select{display:block;max-width:100%}
   </label>
 </div></header>
 <main class="w">
+  <form class="bar" id="keybox" hidden>
+    <label>Chave da API da Anthropic<input id="key" type="password" placeholder="sk-ant-..." autocomplete="off" spellcheck="false"></label>
+    <button class="main">Salvar chave</button>
+    <button type="button" id="forget">Esquecer chave</button>
+    <p class="hint" id="keyinfo">A chave fica só neste navegador e é enviada apenas à Anthropic, que cobra o uso na conta dela. Não salve em computador compartilhado. <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Criar uma chave</a></p>
+  </form>
   <div aria-live="polite"><p id="status">Nenhuma foto enviada ainda.</p></div>
   <progress id="prog" hidden></progress>
   <div class="bar" id="tools" hidden>
@@ -131,6 +138,43 @@ let photos = [], running = false, ctl = null, gen = 0, sample, downloads, curren
 const useCap = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
 const capSample = useCap('sample').then(v => sample = v);
 const capSave = useCap('downloads').then(v => downloads = v);
+
+/* ---------- fora do claude.ai (GitHub Pages): chave da própria pessoa e download comum ---------- */
+const outside = !window.claude?.use, KEY = 'cautelar-chave';
+const readKey = () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } };
+let apiKey = outside ? readKey() : '';
+const toB64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(b); });
+const api = {
+  limits: async () => ({images: {maxCount: 6}}),
+  async json(text, {images, signal}) {
+    const {default: Anthropic} = await import('https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.22.0/+esm');
+    const client = new Anthropic({apiKey, dangerouslyAllowBrowser: true});
+    const content = [];
+    for (const b of images) content.push({type: 'image', source: {type: 'base64', media_type: 'image/jpeg', data: await toB64(b)}});
+    content.push({type: 'text', text});
+    try {
+      const r = await client.beta.messages.create({
+        model: 'claude-opus-5-6', max_tokens: 16000, output_config: {effort: 'medium'},
+        betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+        messages: [{role: 'user', content}]
+      }, {signal});
+      if (r.stop_reason !== 'end_turn') throw {code: 'upstream_error'};
+      const t = r.content.filter(b => b.type === 'text').map(b => b.text).join('');
+      return JSON.parse(t.slice(t.indexOf('['), t.lastIndexOf(']') + 1));
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError) throw {code: 'bad_key'};
+      if (e instanceof Anthropic.RateLimitError) throw {code: 'rate_limited'};
+      if (e instanceof Anthropic.BadRequestError || e instanceof Anthropic.PermissionDeniedError) throw {code: 'api_refused'};
+      throw e;
+    }
+  }
+};
+const saveFile = {async save({filename, data}) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(data); a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}};
+if (outside) capSave.then(() => downloads = saveFile);
 
 const say = t => { $('status').textContent = t; };
 const base = n => n.replace(/\.[^.]+$/, '');
@@ -206,6 +250,8 @@ const ERR = {
   sampling_disabled: 'O Claude não está disponível nesta conta. Dá para numerar as fotos à mão.',
   images_unavailable: 'Este aplicativo não consegue enviar fotos ao Claude. Abra a página no navegador, em claude.ai.',
   rate_limited: 'Limite de uso do Claude atingido. Espere um pouco e tente de novo.',
+  bad_key: 'A chave da API não foi aceita. Confira e salve de novo.',
+  api_refused: 'A API recusou o pedido. Confira se a conta da chave tem créditos.',
   session_expired: 'Sua sessão do Claude expirou. Entre de novo e tente outra vez.'
 };
 
@@ -218,9 +264,10 @@ async function run() {
   try {
     say('Conectando ao Claude...');
     await capSample;
+    if (outside) sample = apiKey ? api : null;
     const lim = sample ? await sample.limits().catch(() => null) : null;
     if (mine !== gen) return;
-    if (!lim?.images) fatal = sample ? ERR.images_unavailable : 'A IA só funciona com a página aberta no claude.ai, com a conta conectada. Aqui dá para numerar as fotos à mão.';
+    if (!lim?.images) fatal = sample ? ERR.images_unavailable : outside ? 'Para usar a IA, salve sua chave da API e toque em Tentar de novo. Sem ela, dá para numerar as fotos à mão.' : 'Conecte sua conta do Claude para usar a IA. Dá para numerar as fotos à mão.';
     const size = Math.min(6, lim?.images?.maxCount || 1);
     const worker = async () => {
       while (!fatal && !signal.aborted && mine === gen) {
@@ -379,6 +426,18 @@ $('clear').onclick = () => {
   render(); say('Nenhuma foto enviada ainda.');
 };
 $('dsel').onchange = () => { move(current, Number($('dsel').value)); if (!running) assign(); render(); $('dlg').close(); };
+$('keybox').hidden = !outside;
+const keyState = () => { $('key').placeholder = apiKey ? 'chave salva' : 'sk-ant-...'; $('forget').hidden = !apiKey; };
+$('keybox').onsubmit = e => {
+  e.preventDefault();
+  const k = $('key').value.trim();
+  if (!k) return;
+  apiKey = k; $('key').value = '';
+  try { localStorage.setItem(KEY, k); } catch {}
+  keyState(); say('Chave salva neste navegador.');
+};
+$('forget').onclick = () => { apiKey = ''; try { localStorage.removeItem(KEY); } catch {} keyState(); say('Chave apagada deste navegador.'); };
+keyState();
 $('dclose').onclick = () => $('dlg').close();
 render();
 }
